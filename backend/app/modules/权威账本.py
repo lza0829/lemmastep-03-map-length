@@ -11,8 +11,8 @@ from typing import Any
 
 
 def 选定权威() -> str:
-    """返回 '扫描' 或 '助手'。空串 = 未接线。"""
-    return ""
+    """返回 '扫描' 或 '助手'。选定扫描轴：允许期望保留的邻卡点，只认异常条目空。"""
+    return "扫描"
 
 
 def 整包是否过(scan: dict[str, Any]) -> bool | None:

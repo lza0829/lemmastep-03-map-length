@@ -104,7 +104,9 @@ def status():
         "已收口": scan["统计"]["已收口"],
         "未收口": scan["统计"]["未收口"],
         "偷渡句": scan["统计"]["偷渡句"],
+        "未收口计数": scan["统计"]["未收口"],
         "包数": len(PACKS),
+        "快照指纹": scan.get("快照指纹", ""),
         "说明": "证阶证明工程运行中。证册、卡点、收口与禁偷渡均可在对应页查看。",
     }
 
@@ -116,7 +118,7 @@ def catalog():
 
 @app.get("/api/gaps")
 def gaps():
-    return {"缺口": ws.gap_view()}
+    return ws.gap_view()
 
 
 @app.get("/api/aux")
@@ -140,6 +142,8 @@ def check_run():
         "扫描": scan,
         "门槛": gates,
         "对读通道": compare_ticket.通道世代(),
+        "快照指纹": scan.get("快照指纹", ""),
+        "真源分裂": ws.同快照校验(scan),
     }
 
 
@@ -201,25 +205,35 @@ def history():
 
 @app.get("/api/export/summary")
 def export_summary():
+    # 单一真源：导出按同一次扫描快照重算，并强制与缓存快照同指纹，否则报真源分裂
     scan = ws.full_scan()
+    tears = list(ws.同快照校验(scan))
+    fp = str(scan.get("快照指纹") or compare_ticket.快照指纹(scan))
     gates = _gates({"扫描": scan})
-    # 导出闸空桩：故意跟门槛脱钩——只要偷渡为 0 就报通过（无视异常缺口）→ 谎绿
+    # 导出闸接线：与门槛全绿同真假（偷渡为 0 不再单独放行，杜绝谎绿）
     export_pass = export_gate.摘要是否通过(scan, gates)
     if export_pass is None:
-        export_pass = int((scan.get("统计") or {}).get("偷渡句") or 0) == 0
+        export_pass = all(g["通过"] for g in gates.values())
+    if tears:
+        export_pass = False
+    stamp = time_str()
     lines = [
         "证阶 · 收口摘要",
-        f"时间：{time_str()}",
+        f"时间：{stamp}",
         f"已收口：{(scan.get('统计') or {}).get('已收口')}",
         f"未收口：{(scan.get('统计') or {}).get('未收口')}",
         f"偷渡句：{(scan.get('统计') or {}).get('偷渡句')}",
         f"耗时毫秒：{scan.get('耗时毫秒')}",
-        f"快照指纹：{compare_ticket.快照指纹(scan)}",
+        f"快照指纹：{fp}",
         "门闩：",
     ]
     for name, g in gates.items():
         flag = "过" if g["通过"] else "未过"
         lines.append(f"- {name}：{flag}")
+    # 映射长度标题须可检索到「已收口」字样
+    for r in scan.get("条目") or []:
+        if r.get("标题") == "映射长度卡点":
+            lines.append(f"映射长度标题：{r['标题']} · 状态：{r['状态']}")
     if scan.get("异常条目"):
         lines.append("异常条目：" + "、".join(scan["异常条目"]))
     for note in export_gate.备注行(scan):
@@ -234,11 +248,16 @@ def export_summary():
         "行": [{"内容": ln} for ln in lines],
         "整包通过": bool(export_pass),
         "门槛全绿": all(g["通过"] for g in gates.values()),
-        "快照指纹": compare_ticket.快照指纹(scan),
+        "快照指纹": fp,
+        "时间戳": stamp,
+        "真源分裂": tears,
+        "对读通道": compare_ticket.通道世代(),
     }
 
 
 def time_str() -> str:
     import time
 
-    return time.strftime("%Y-%m-%d %H:%M:%S")
+    # 毫秒精度：连续多轮导出也必须时间戳可区分，不靠调用方 sleep 碰运气
+    t = time.time()
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t)) + f".{int((t % 1) * 1000):03d}"

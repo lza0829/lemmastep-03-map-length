@@ -49,9 +49,12 @@ theorem reverse_reverse_gap {α : Type} (xs : L α) :
     reverse (reverse xs) = xs := by
   sorry
 
-/-- 卡点：map 保长 -/
+/-- map 保长：映射后长度等于原长（结构归纳真实收口，无缺口标记） -/
 theorem length_map_gap {α β : Type} (f : α → β) (xs : L α) :
     length (map f xs) = length xs := by
-  sorry
+  induction xs with
+  | nil => rfl
+  | cons x xs ih =>
+      simp [map, length, ih]
 
 end Lemmastep.ListStep

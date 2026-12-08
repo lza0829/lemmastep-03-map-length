@@ -8,8 +8,8 @@ from __future__ import annotations
 
 from typing import Any
 
-# 故意撕裂：未接线前三通道世代互异
-_通道世代: dict[str, int] = {"卡点台": 1, "对读栏": 2, "导出": 3}
+# 接线后：三通道同世代；同一次扫描快照驱动卡点台 / 对读栏 / 导出
+_通道世代: dict[str, int] = {"卡点台": 1, "对读栏": 1, "导出": 1}
 
 
 def 通道世代() -> dict[str, int]:

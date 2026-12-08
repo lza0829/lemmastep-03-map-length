@@ -14,6 +14,7 @@ from typing import Any
 from .catalog import DRILLS, ENTRIES, PACKS
 from .modules import 并发窗 as concurrent_win
 from .modules import 邻包隔离 as pack_iso
+from .modules import 对读票 as compare_ticket
 
 # 队内黑话不进对外文案；扫描仍认常见未收口/偷渡标记
 GAP_PATTERNS = [
@@ -45,6 +46,24 @@ class ProofWorkspace:
         self._lean = shutil.which("lean")
         self._sealed_snapshot: set[str] | None = None
         self._touch_pack: str | None = None
+        # 单一真源：最近一次扫描快照及其指纹；卡点台/对读栏/导出均以此为准
+        self._last_snapshot: dict[str, Any] | None = None
+
+    def 最近快照(self) -> dict[str, Any] | None:
+        return self._last_snapshot
+
+    def 最近指纹(self) -> str:
+        if self._last_snapshot is None:
+            return ""
+        return str(self._last_snapshot.get("快照指纹") or "")
+
+    def 同快照校验(self, scan: dict[str, Any]) -> list[str]:
+        """给定视图所用 scan 必须与最近缓存快照同指纹，否则即真源分裂。"""
+        fp = compare_ticket.快照指纹(scan)
+        cached = self.最近指纹()
+        if cached and fp != cached:
+            return [f"真源分裂:缓存指纹 {cached} != 视图指纹 {fp}"]
+        return []
 
     def remember_sealed(self, scan: dict[str, Any] | None = None) -> set[str]:
         scan = scan or self.full_scan()
@@ -131,6 +150,7 @@ class ProofWorkspace:
                 "底座对齐": False,
                 "演练世代": concurrent_win.演练世代(),
                 "邻包违规": [],
+                "快照指纹": "",
             }
 
         texts: dict[str, str] = {}
@@ -231,7 +251,7 @@ class ProofWorkspace:
         }
         self.stats.history.append(row)
 
-        return {
+        snapshot = {
             "条目": entry_rows,
             "扫描命中": file_hits,
             "统计": {
@@ -253,6 +273,10 @@ class ProofWorkspace:
             "演练世代": concurrent_win.演练世代(),
             "邻包违规": neighbor_hits,
         }
+        snapshot["快照指纹"] = compare_ticket.快照指纹(snapshot)
+        # 单一真源落账：后续卡点台/对读栏/导出一律对拍此指纹
+        self._last_snapshot = snapshot
+        return dict(snapshot)
 
     def run_drill(self, code: str) -> dict[str, Any]:
         meta = next((d for d in DRILLS if d["编号"] == code), None)
@@ -340,12 +364,25 @@ class ProofWorkspace:
                     "已收口": sum(1 for r in rows if r["状态"] == "已收口"),
                 }
             )
-        return {"包": packs, "条目": scan["条目"]}
+        return {
+            "包": packs,
+            "条目": scan["条目"],
+            "快照指纹": scan.get("快照指纹", ""),
+            "真源分裂": self.同快照校验(scan),
+        }
 
     def aux_view(self) -> list[dict[str, Any]]:
         scan = self.full_scan()
         return [r for r in scan["条目"] if r["角色"] == "辅助条目"]
 
-    def gap_view(self) -> list[dict[str, Any]]:
+    def gap_view(self) -> dict[str, Any]:
+        # 卡点台：与最近扫描快照同指纹对拍，台空与否必须和对读栏同源
         scan = self.full_scan()
-        return [r for r in scan["条目"] if r["状态"] == "未收口"]
+        tears = self.同快照校验(scan)
+        gaps = [r for r in scan["条目"] if r["状态"] == "未收口"]
+        return {
+            "缺口": gaps,
+            "卡点条数": len(gaps),
+            "快照指纹": scan.get("快照指纹", ""),
+            "真源分裂": tears,
+        }
